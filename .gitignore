@@ -1,0 +1,40 @@
+# Local-only folders
+.vscode/
+.ignore/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.conda/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Secrets
+.env
+.env.*
+*.key
+
+# Model caches / large files
+.cache/
+*.safetensors
+*.bin
+*.pt
+*.ckpt
+*.gguf
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*~
+*.swp
+.idea/
