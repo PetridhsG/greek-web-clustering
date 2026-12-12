@@ -6,6 +6,8 @@
 data/texts/
 data/scrape_log*.jsonl
 data/scrape_progress.txt
+data/websites.csv.gz
+data/websites.csv.part
 
 # Python
 __pycache__/
