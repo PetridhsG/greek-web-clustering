@@ -47,6 +47,10 @@ MIN_WORDS = 30                 # fewer words: loaders, "under construction", Jav
 TEMPLATE_MIN_SITES = 10        # a text start shared by at least this many websites ...
 TEMPLATE_MAX_WORDS = 400       # ... whose median length is below this: a placeholder, not content
 MIN_GREEK_ALL, MIN_GREEK_HOME = 0.30, 0.50
+FOR_SALE_MAX_WORDS = 400       # longer texts have real content next to the "for sale" notice
+FOR_SALE = (r"πωλείται το domain|domain πωλείται|domain [^ ]+ πωλείται|domain (?:[^ ]+ )?είναι προς πώληση|"
+            r"domain name\)?,? είναι διαθέσιμο προς πώληση|domain (?:name )?(?:[^ ]+ )?is for sale|domain for sale|buy this domain")
+PREV_LIST = REP_DIR / "clustered_domains_prev.csv"   # the list before the last change of rules (to re-index vectors)
 
 
 def select_sites(sites):
@@ -75,6 +79,8 @@ def select_sites(sites):
         f"near-empty (< {MIN_WORDS} words)": c["words"] < MIN_WORDS,
         "placeholder template": (c["group_size"] >= TEMPLATE_MIN_SITES) & (c["group_words"] < TEMPLATE_MAX_WORDS),
         "non-Greek": (c["greek_share"] < MIN_GREEK_ALL) & ~(c["greek_share_home"] >= MIN_GREEK_HOME),
+        "domain for sale": (c["text"].str.slice(0, 400).str.lower().str.contains(FOR_SALE, regex=True)
+                            & (c["words"] < FOR_SALE_MAX_WORDS)),
     }
     keep = pd.Series(True, index=c.index)
     funnel = [("websites with text", len(c))]
@@ -85,16 +91,49 @@ def select_sites(sites):
     funnel["removed"] = (-funnel["websites"].diff()).fillna(0).astype(int)
     funnel["share of websites with text"] = (funnel["websites"] / len(c)).map("{:.1%}".format)
 
-    if CLUSTERED.exists():                                  # frozen: keep exactly the saved list
-        order = pd.read_csv(CLUSTERED, keep_default_na=False)["domain"]
-        clean = c.set_index("domain").loc[order].reset_index()
-        print(f"Loaded the frozen list of {len(clean):,} websites from {CLUSTERED}")
+    clean = c[keep].reset_index(drop=True)
+    if CLUSTERED.exists():
+        saved = pd.read_csv(CLUSTERED, keep_default_na=False)["domain"]
+        if len(saved) == len(clean) and (saved.values == clean["domain"].values).all():
+            print(f"The list of {len(clean):,} websites is unchanged ({CLUSTERED})")
+        else:                                               # the rules changed: keep the old list to re-index vectors
+            CLUSTERED.replace(PREV_LIST)
+            clean[["domain"]].to_csv(CLUSTERED, index=False)
+            print(f"The rules changed the list: {len(saved):,} -> {len(clean):,} websites. "
+                  f"Saved {CLUSTERED}; the previous list is in {PREV_LIST}")
     else:
-        clean = c[keep].reset_index(drop=True)
         clean[["domain"]].to_csv(CLUSTERED, index=False)
         print(f"Saved the list of {len(clean):,} websites we cluster to {CLUSTERED}")
     clean = clean.drop(columns=["group_size", "group_words"])
     return clean, funnel
+
+
+def reuse_rows(path, clean):
+    """A vector file computed for the previous list: keep the rows of the websites that stay, in the
+    new order (each website's vector does not depend on the others, so nothing is recomputed).
+    Returns the array, or None if the file cannot be reused."""
+    if not path.exists():
+        return None
+    X = np.load(path)                                   # fully in memory: Windows cannot overwrite a mapped file
+    if X.shape[0] == len(clean):
+        return X
+    if PREV_LIST.exists():
+        prev = pd.read_csv(PREV_LIST, keep_default_na=False)["domain"]
+        if len(prev) == X.shape[0]:
+            pos = pd.Series(np.arange(len(prev)), index=prev.values)
+            missing = ~clean["domain"].isin(pos.index)
+            assert not missing.any(), f"{missing.sum()} websites are new: they need to be computed"
+            Y = np.ascontiguousarray(X[pos.loc[clean["domain"]].values])
+            del X
+            tmp = path.with_name(path.stem + "_new.npy")
+            np.save(tmp, Y)
+            tmp.replace(path)                               # replace only once the new file is complete
+            import shutil                                   # the saved page shards belong to the old list
+            shutil.rmtree(path.parent / {"e5_large.npy": "e5_shards", "qwen3_4b.npy": "qwen_shards"}.get(path.name, "-"),
+                          ignore_errors=True)
+            print(f"Re-indexed {path.name}: kept {len(Y):,} of {len(prev):,} rows (no recomputation)")
+            return Y
+    return None
 
 
 # --------------------------------------------------------------------------- 2.2 TF-IDF
@@ -111,12 +150,14 @@ GREEK_STOP = """
 στισ στων τα τη την τησ τι τιποτα τισ το τοι τον τοτε του τουσ των ωσ οπου εδω εκει πολυ πιο ολα ολουσ ολεσ
 ολη ολο ολοι εχει εχουν εχουμε εχετε ηταν ηδη ακομα ακομη επισησ οποια οποιο οποιοσ οποιεσ οποιων οποιουσ
 μασ εσεισ εγω εσυ καθε κατι καποιο καποια λιγο μεσα εξω πανω κατω πριν τωρα παντα σου σασ μπορειτε
+εμασ ειμαστε πρεπει οταν
 """.split()
 WEB_STOP = """
 cookies cookie menu home contact login search cart account privacy policy terms copyright rights reserved
 facebook instagram twitter youtube linkedin email mail tel fax newsletter skip content navigation toggle info com www
 αρχικη επικοινωνια μενου αναζητηση καλαθι συνδεση εγγραφη λογαριασμοσ πολιτικη απορρητου ορουσ χρησησ
 περισσοτερα διαβαστε συνεχεια αποδοχη ρυθμισεισ μεταβαση περιεχομενο σελιδα
+οροι τηλ βρειτε javascript browser
 """.split()
 
 
@@ -168,9 +209,10 @@ def e5(clean, words_per_page=256, max_pages=6, shard=50_000, batch_size=128):
     mean over the pages of a website, L2-normalised. Returns an array (websites x 1024)."""
     from sklearn.preprocessing import normalize
     path = REP_DIR / "e5_large.npy"
-    if path.exists() and np.load(path, mmap_mode="r").shape[0] == len(clean):
+    X = reuse_rows(path, clean)
+    if X is not None:
         print("Loaded e5 from", path)
-        return np.load(path)
+        return X
     import torch
     from sentence_transformers import SentenceTransformer
     shards = REP_DIR / "e5_shards"; shards.mkdir(exist_ok=True)
@@ -207,9 +249,10 @@ def qwen(clean, words_per_page=60, max_tokens=256, batch_size=32, shard=20_000):
     """Prompt-based last-token embedding from Qwen3-4B (PromptEOL): the hidden state of the last
     token of 'Website text: "<text>"\\nIn one word, this website is about: "', L2-normalised."""
     path = REP_DIR / "qwen3_4b.npy"
-    if path.exists() and np.load(path, mmap_mode="r").shape[0] == len(clean):
+    X = reuse_rows(path, clean)
+    if X is not None:
         print("Loaded Qwen3 from", path)
-        return np.load(path)
+        return X
     import torch
     from transformers import AutoModel, AutoTokenizer
     shards = REP_DIR / "qwen_shards"; shards.mkdir(exist_ok=True)
