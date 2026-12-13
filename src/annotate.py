@@ -2,13 +2,16 @@
 
 From a terminal, in the project folder:  python -m src.annotate
 From the notebook:                       from src.annotate import annotate; annotate()
+To resolve the disagreements together:   python -m src.annotate resolve
 
 Reads:  data/annotation/sample.csv (domain, url, text), made by the notebook (section 4.2)
 Writes: data/annotation/<name>.csv (domain, text, label, confidence, opened), one file per annotator
+        with "resolve": only the column final of data/annotation/disagreements_round2.csv (notebook, section 4.6)
 """
 
 import csv
 import json
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +22,7 @@ ANNOTATORS = ["Giannis", "Alex"]          # add a name here and it appears on th
 
 ANNOTATION_DIR = Path("data/annotation")
 SAMPLE_FILE = ANNOTATION_DIR / "sample.csv"
+DISAGREEMENTS_FILE = ANNOTATION_DIR / "disagreements_round2.csv"           # the ones we did not resolve in the first round
 COLUMNS = ["domain", "text", "label", "confidence", "opened"]
 
 LABELS = {
@@ -49,7 +53,7 @@ RULES = [
 
 
 def read_csv(path):
-    with open(path, encoding="utf-8", newline="") as f:
+    with open(path, encoding="utf-8-sig", newline="") as f:          # with or without the mark that Excel needs
         return list(csv.DictReader(f))
 
 
@@ -82,11 +86,29 @@ def save_label(answer, sample):
     part.replace(file_of(name))
 
 
-def annotate():
+def save_final(answer):
+    """Save the final label of one disagreement. The labels that each annotator chose alone do not change."""
+    rows = read_csv(DISAGREEMENTS_FILE)
+    row = next((r for r in rows if r["domain"] == answer["domain"]), None)
+    if row is None or answer["label"] not in LABELS:
+        raise ValueError("unknown label or website")
+    row["final"] = answer["label"]
+    part = DISAGREEMENTS_FILE.with_suffix(".part")
+    with open(part, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.DictWriter(f, rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+    part.replace(DISAGREEMENTS_FILE)
+
+
+def annotate(resolve=False):
     """Open the annotation page in the browser and wait until "Save and stop" (or Ctrl+C, or the notebook's stop button)."""
     if not SAMPLE_FILE.exists():
         raise FileNotFoundError(f"{SAMPLE_FILE} is missing: run section 4.2 of the notebook first")
     sample = read_csv(SAMPLE_FILE)
+    if resolve:                                               # only the disagreements, in the order of their file
+        first = {r["domain"]: r for r in read_csv(DISAGREEMENTS_FILE)}
+        sample = [s | {"first": {name: first[s["domain"]][name] for name in ANNOTATORS}} for s in sample if s["domain"] in first]
     lock = threading.Lock()                                   # one save at a time
 
     class Handler(BaseHTTPRequestHandler):
@@ -104,7 +126,9 @@ def annotate():
                 if url.path == "/":
                     self.send(PAGE, "text/html")
                 elif url.path == "/setup":
-                    self.send({"annotators": ANNOTATORS, "labels": LABELS, "rules": RULES, "sample": sample})
+                    self.send({"annotators": ANNOTATORS, "labels": LABELS, "rules": RULES[:5] if resolve else RULES, "sample": sample, "resolve": resolve})
+                elif url.path == "/labels" and resolve:
+                    self.send({r["domain"]: {"label": r["final"]} for r in read_csv(DISAGREEMENTS_FILE) if r["final"]})
                 elif url.path == "/labels":
                     name = parse_qs(url.query)["name"][0]
                     if name not in ANNOTATORS:
@@ -127,7 +151,7 @@ def annotate():
                 return
             try:
                 with lock:
-                    save_label(json.loads(body), sample)
+                    save_final(json.loads(body)) if resolve else save_label(json.loads(body), sample)
                 self.send({"ok": True})
             except (OSError, ValueError, KeyError) as error:                 # e.g. the CSV is open in Excel
                 self.send({"error": str(error)}, status=500)
@@ -143,6 +167,9 @@ def annotate():
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+    if resolve:
+        print(f"{sum(bool(r['final']) for r in read_csv(DISAGREEMENTS_FILE))} of {len(sample)} disagreements have a final label")
+        return
     for name in ANNOTATORS:
         done = len(read_csv(file_of(name))) if file_of(name).exists() else 0
         print(f"{name}: {done} of {len(sample)} labelled")
@@ -195,7 +222,8 @@ PAGE = """<!DOCTYPE html>
       <div id="text" tabindex="0"></div>
     </section>
     <section>
-      <label><input type="checkbox" id="unsure"> I am not sure (tick it before you choose the label)</label>
+      <label id="doubt"><input type="checkbox" id="unsure"> I am not sure (tick it before you choose the label)</label>
+      <b id="first"></b>
       <div id="labels"></div>
     </section>
   </main>
@@ -232,6 +260,7 @@ function show(i) {
   $("text").textContent = site.text;
   $("text").scrollTop = 0;
   $("unsure").checked = mine?.unsure ?? false;
+  if (setup.resolve) $("first").textContent = Object.entries(site.first).map(([name, label]) => `${name}: ${label}`).join("  |  ");
   for (const b of $("labels").children) b.setAttribute("aria-pressed", b.dataset.label === mine?.label);
   const n = Object.keys(done).length;
   $("count").textContent = `${n} of ${setup.sample.length} labelled`;
@@ -266,7 +295,7 @@ async function start(name) {
   try { done = await ask(`/labels?name=${encodeURIComponent(name)}`); }
   catch (e) { return alert(e.message); }
   me = name;
-  $("name").textContent = name;
+  $("name").textContent = setup.resolve ? "Final labels" : name;
   $("who").hidden = true;
   $("work").hidden = false;
   at = -1;
@@ -276,7 +305,7 @@ async function start(name) {
 $("back").onclick = () => busy || show(at - 1);
 $("next").onclick = () => busy || show(at + 1);
 $("unlabelled").onclick = () => busy || nextUnlabelled();
-$("link").onclick = async () => { opened = true; const mine = done[setup.sample[at].domain]; if (mine) await save(mine.label); };
+$("link").onclick = async () => { if (setup.resolve) return; opened = true; const mine = done[setup.sample[at].domain]; if (mine) await save(mine.label); };
 $("unsure").onchange = async () => { const mine = done[setup.sample[at].domain]; if (mine) await save(mine.label); };
 $("stop").onclick = async () => {
   try { await ask("/stop", {}); $("work").hidden = true; $("bye").hidden = false; }
@@ -293,6 +322,7 @@ ask("/setup").then(data => {
     add(b, "small", use);
     b.onclick = async () => { if (await save(label)) nextUnlabelled(); };
   }
+  if (setup.resolve) { $("doubt").hidden = true; start(setup.annotators[0]); }
 }).catch(e => { $("names").textContent = e.message; });
 </script>
 </body>
@@ -301,4 +331,4 @@ ask("/setup").then(data => {
 
 
 if __name__ == "__main__":
-    annotate()
+    annotate(resolve="resolve" in sys.argv[1:])
