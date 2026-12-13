@@ -55,3 +55,5 @@ data/clustering/
 # Full-text data files (shared via Drive) and local backups
 data/websites_full_text*.csv.gz
 representations_backup/
+
+data/llm/
