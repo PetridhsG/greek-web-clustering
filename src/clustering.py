@@ -171,8 +171,17 @@ class Benchmark:
         return labels
 
     def gmm(self, rep, k):
-        U = self.u10(rep)
-        return GaussianMixture(k, covariance_type="full", n_init=2, random_state=SEED).fit(U).predict(U)
+        """Full-covariance mixture on the 10-d UMAP space. UMAP (min_dist=0) stacks identical texts on one
+        point, which can give a component zero variance; a small regularisation of the covariances
+        (reg_covar, raised only if needed) and float64 avoid that."""
+        U = self.u10(rep).astype(np.float64)
+        for reg in (1e-4, 1e-3, 1e-2):
+            try:
+                return GaussianMixture(k, covariance_type="full", n_init=2, reg_covar=reg,
+                                       random_state=SEED).fit(U).predict(U)
+            except ValueError:
+                print(f"  GMM k={k} on {rep}: ill-defined covariance with reg_covar={reg}, retrying", flush=True)
+        raise RuntimeError(f"GMM k={k} on {rep} failed")
 
     def hdbscan(self, rep, m, s):
         return self.hdb(m, s).fit_predict(self.u10(rep))
