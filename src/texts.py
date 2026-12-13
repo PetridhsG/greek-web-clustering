@@ -40,7 +40,7 @@ def build(websites):
     log = pd.DataFrame(load_log().values(), columns=["domain", "status", "url", "pages"])
     scraped = log.loc[log["pages"] > 0, "domain"]
     if scraped.empty or not all((TEXTS_DIR / f"{d}.json").exists() for d in scraped):
-        raise FileNotFoundError(f"{DATA_FILE} is missing and so are the scraped pages: run the scraper first (see the README)")
+        raise FileNotFoundError(f"{DATA_FILE} is missing and so are the scraped pages: the README says where to find the data")
     if FULL_FILE.exists():
         raise FileExistsError(f"{FULL_FILE} exists: move it away first")
 

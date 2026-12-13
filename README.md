@@ -38,7 +38,10 @@ without running anything.
 | `data/annotation/` | the 200 websites, the labels of each annotator, the resolved disagreements, the ground truth |
 | `data/llm/` | the prompts and answers of the LLM, and our final names and summaries |
 
-| Not in this repository (too large) | Size | Made by |
+The large files are not in this repository. They are in our **[Google Drive folder](https://drive.google.com/drive/folders/1GF9lA3DUDviOYt5UKqDVM7jxylNJLht4?usp=sharing)**, together with all the
+files above:
+
+| Only in the Drive folder | Size | Made by |
 |---|---|---|
 | `data/websites_short_text.csv.gz`, `data/websites_full_text.csv.gz`, `data/websites_no_text.parquet` | 2.1 GB | `python -m src.scrape`, then section 1.2 of the notebook |
 | `data/representations/` | 3.1 GB | section 2.1 of the notebook, then `RUN_REPRESENTATIONS = True` |
@@ -46,16 +49,23 @@ without running anything.
 
 ## How to run it
 
-With Python 3.12, install the packages and open the notebook:
+**1. Get the data.** Download the `data` folder from our
+[Google Drive folder](https://drive.google.com/drive/folders/1GF9lA3DUDviOYt5UKqDVM7jxylNJLht4?usp=sharing) (about 5 GB)
+and put it in the root directory of the project, next to the notebook, in place of the `data` folder of this repository.
+If it is a zip file, extract it there first.
+
+**2. Install the packages**, with Python 3.12:
 
 ```
 pip install pandas pyarrow numpy scipy scikit-learn matplotlib jinja2 joblib requests beautifulsoup4 lxml tldextract regex ipykernel
 ```
 
-**With the large files in `data/`**, "Run All" takes about 2 minutes and needs less than 6 GB of memory. The notebook loads
-the saved results and repeats none of the long work.
+**3. Open the notebook and choose "Run All".** It takes about 2 minutes and needs less than 6 GB of memory. The notebook
+loads the saved results and repeats none of the long work.
 
-**Without them**, everything must be made again, in this order. The switches are in the settings cell of the notebook:
+### Without our data
+
+Everything can also be made again, in this order. The switches are in the settings cell of the notebook:
 
 | What | How | Time | Also needs |
 |---|---|---|---|
