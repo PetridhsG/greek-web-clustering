@@ -14,8 +14,8 @@ without running anything.
 - **214,391 websites** in the merged list. We visited all of them and have the text of 183,509 (85.6%). After removing
   empty, for-sale and non-Greek pages, we cluster **175,574**.
 - **Main clustering:** Qwen3 vectors, k-means, **30 topics**, chosen from 111 clusterings.
-- **The Greek web is mostly small businesses and professionals:** shops, doctors, builders, food producers, hotels.
-  The largest single topic is online gambling (6.4%).
+- **The Greek web is mostly businesses and professionals:** shops, doctors, builders, food producers, hotels.
+  The largest of the 30 clusters is online gambling (6.4%).
 - **The closest match to our own labels** (200 websites) is e5 with k-means and 10 clusters: adjusted Rand index 0.62.
 
 ## The steps
